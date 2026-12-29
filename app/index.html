@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RootAnnotator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { --bg:#1b1e23; --panel:#272b32; --line:#3b414b; --text:#eceef1; --muted:#a3abb8; --accent:#4c9aff;
+        --ok:#3ecf8e; --warn:#ffb020; --bad:#ff6b6b; }
+* { box-sizing:border-box; }
+html, body { height:100%; margin:0; }
+body { background:var(--bg); color:var(--text); font:14px/1.4 "Segoe UI", system-ui, sans-serif; display:grid;
+       grid-template-rows:auto 1fr; grid-template-columns:232px 1fr; overflow:hidden; user-select:none; }
+button, input, textarea { font:inherit; color:inherit; }
+button { background:#343a44; border:1px solid var(--line); border-radius:6px; padding:6px 10px; cursor:pointer; }
+button:hover { background:#3d4450; }
+button:disabled { opacity:.4; cursor:default; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#06121f; font-weight:600; }
+button.primary:hover { background:#6aacff; }
+button.on { background:var(--accent); border-color:var(--accent); color:#06121f; font-weight:600; }
+kbd { background:#11141a; border:1px solid var(--line); border-radius:4px; padding:0 5px; font:12px Consolas, monospace; }
+header { grid-column:1 / 3; display:flex; align-items:center; gap:10px; padding:8px 12px; background:var(--panel);
+         border-bottom:1px solid var(--line); }
+#title { font-size:16px; font-weight:600; min-width:60px; }
+#count { color:var(--muted); }
+#save { margin-left:auto; padding:3px 10px; border-radius:12px; background:#1d2127; color:var(--muted); white-space:nowrap; }
+#save.ok { color:var(--ok); } #save.wait { color:var(--warn); } #save.bad { color:#fff; background:#b3261e; font-weight:600; }
+#timer { color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+aside { background:var(--panel); border-right:1px solid var(--line); padding:12px; overflow-y:auto; display:flex;
+        flex-direction:column; gap:14px; }
+aside h3 { margin:0 0 6px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); font-weight:600; }
+.row { display:flex; gap:6px; align-items:center; }
+.row > button { flex:1; }
+.tools button { padding:10px 4px; }
+input[type=range] { width:100%; accent-color:var(--accent); }
+.swatches { display:flex; gap:6px; }
+.swatches button { width:28px; height:28px; padding:0; border-radius:50%; border:2px solid transparent; flex:none; }
+.swatches button.on { border-color:#fff; }
+textarea { width:100%; height:70px; resize:vertical; background:#1b1e23; border:1px solid var(--line); border-radius:6px;
+           padding:6px; user-select:text; }
+.hint { color:var(--muted); font-size:12px; }
+main { position:relative; overflow:hidden; background:#101216; }
+#view { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:crosshair; }
+#nav { position:absolute; right:12px; bottom:12px; border:1px solid #fff8; border-radius:4px; background:#000;
+       cursor:pointer; touch-action:none; box-shadow:0 2px 10px #000a; }
+#busy { position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:#101216cc;
+        font-size:18px; text-align:center; padding:40px; white-space:pre-line; }
+dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:20px 24px;
+         max-width:640px; user-select:text; }
+dialog::backdrop { background:#000a; }
+dialog h2 { margin:0 0 10px; font-size:18px; }
+dialog input[type=text] { background:#1b1e23; border:1px solid var(--line); border-radius:6px; padding:8px; width:120px;
+                          font-size:18px; text-transform:uppercase; }
+dialog .row { margin-top:16px; justify-content:flex-end; }
+dialog .row > button { flex:none; min-width:90px; }
+dialog li { margin:3px 0; }
+#list { display:grid; grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)); gap:6px; max-height:60vh; overflow:auto;
+        width:560px; max-width:80vw; }
+#list button { text-align:left; padding:8px; }
+#list button small { display:block; color:var(--muted); }
+#list button.cur { outline:2px solid var(--accent); }
+.dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:#5b6370; }
+.dot.started { background:var(--warn); } .dot.done { background:var(--ok); }
+table.keys td { padding:2px 10px 2px 0; vertical-align:top; }
+</style>
+</head>
+<body>
+<header>
+  <button id="prev" title="Previous picture">&#9664;</button>
+  <span id="title">…</span>
+  <button id="next" title="Next picture">&#9654;</button>
+  <span id="count"></span>
+  <button id="pictures">All pictures</button>
+  <span id="save">…</span>
+  <span id="timer"></span>
+  <button id="done" class="primary" title="Mark this picture as finished and open the next one">Finished &#10003; next picture</button>
+  <button id="help" title="Rules and shortcuts">Help</button>
+</header>
+
+<aside>
+  <section>
+    <h3>Tool</h3>
+    <div class="row tools">
+      <button id="t-draw" class="on" title="Draw root (D). Left mouse button.">Draw</button>
+      <button id="t-erase" title="Erase (E). The right mouse button always erases.">Erase</button>
+      <button id="t-move" title="Move the picture (M). Or hold Space and drag.">Move</button>
+    </div>
+  </section>
+  <section>
+    <h3>Pencil width: <span id="sizeval">3</span> px</h3>
+    <input id="size" type="range" min="1" max="25" value="3">
+  </section>
+  <section>
+    <div class="row">
+      <button id="undo" title="Undo (Ctrl+Z)">&#8630; Undo</button>
+      <button id="redo" title="Redo (Ctrl+Y)">Redo &#8631;</button>
+    </div>
+  </section>
+  <section>
+    <h3>My drawing</h3>
+    <div class="row"><button id="hide" title="Show or hide your drawing (H)">Hide drawing</button></div>
+    <div class="swatches" id="swatches" style="margin-top:8px"></div>
+    <div class="hint" style="margin-top:8px">See-through</div>
+    <input id="opacity" type="range" min="15" max="100" value="55">
+  </section>
+  <section>
+    <h3>Zoom: <span id="zoomval">100</span> %</h3>
+    <div class="row">
+      <button id="z-fit" title="Whole picture (F)">Fit</button>
+      <button id="z-100" title="100 % (1)">100</button>
+      <button id="z-400" title="400 % (4)">400</button>
+    </div>
+    <div class="hint" style="margin-top:6px">Mouse wheel zooms in and out.</div>
+  </section>
+  <section>
+    <h3>Notes for this picture</h3>
+    <textarea id="notes" placeholder="Not sure whether something is a root? Write it here."></textarea>
+  </section>
+</aside>
+
+<main id="main">
+  <canvas id="view"></canvas>
+  <canvas id="nav" width="10" height="10" title="Click to jump to a part of the picture"></canvas>
+  <div id="busy"></div>
+</main>
+
+<dialog id="dlg-name">
+  <h2>Welcome</h2>
+  <p>Please type your initials. They are saved with your drawings.</p>
+  <input id="initials" type="text" maxlength="6" autocomplete="off">
+  <div class="row"><button id="name-ok" class="primary">Start</button></div>
+</dialog>
+
+<dialog id="dlg-list">
+  <h2>All pictures</h2>
+  <p class="hint"><span class="dot"></span>not started &nbsp; <span class="dot started"></span>started &nbsp; <span class="dot done"></span>finished</p>
+  <div id="list"></div>
+  <div class="row"><button id="list-close">Close</button></div>
+</dialog>
+
+<dialog id="dlg-help">
+  <h2>How to draw</h2>
+  <ul>
+    <li>Zoom in to about 400 % and paint over every root with the pencil. Fill wide roots completely.</li>
+    <li><b>Draw:</b> every root you can see, down to the thinnest; dark, brown or rotten root parts; nodules attached to a root.</li>
+    <li><b>Do not draw:</b> stem, leaves, tendrils and the seed (the root starts below the seed); label, ruler, color card;
+        loose debris and specks; shadows and water marks; root hairs.</li>
+    <li>Where roots cross, draw what you see as one shape. If you are unsure, draw your best guess and write a note.</li>
+    <li>Your work is saved by itself every 30 seconds, and the time you spend is measured for you.</li>
+  </ul>
+  <table class="keys">
+    <tr><td>Left mouse button</td><td>draw (or the chosen tool)</td></tr>
+    <tr><td>Right mouse button</td><td>erase</td></tr>
+    <tr><td>Mouse wheel</td><td>zoom</td></tr>
+    <tr><td><kbd>Space</kbd> + drag, or middle button</td><td>move the picture</td></tr>
+    <tr><td><kbd>Shift</kbd> + click</td><td>straight line from the end of the last stroke</td></tr>
+    <tr><td><kbd>D</kbd> <kbd>E</kbd> <kbd>M</kbd></td><td>draw, erase, move</td></tr>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>thinner, wider pencil</td></tr>
+    <tr><td><kbd>H</kbd></td><td>hide or show your drawing</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>undo, redo</td></tr>
+    <tr><td><kbd>F</kbd> <kbd>1</kbd> <kbd>4</kbd></td><td>fit, 100 %, 400 %</td></tr>
+    <tr><td>Arrow keys</td><td>move the picture</td></tr>
+  </table>
+  <div class="row"><button id="help-close" class="primary">OK</button></div>
+</dialog>
+
+<dialog id="dlg-msg">
+  <h2 id="msg-title"></h2>
+  <p id="msg-text" style="white-space:pre-line"></p>
+  <div class="row"><button id="msg-cancel">Cancel</button><button id="msg-ok" class="primary">OK</button></div>
+</dialog>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const view = $('view'), ctx = view.getContext('2d'), nav = $('nav'), navCtx = nav.getContext('2d');
+const COLORS = [[255, 0, 255], [255, 40, 40], [255, 235, 0], [0, 230, 255], [60, 255, 80]];
+const SAVE_EVERY = 30000, IDLE_AFTER = 60000;
+
+let items = [], cur = -1, W = 0, H = 0, mask = null, photo = null, ov = null, ovCtx = null, rootCount = 0;
+let navThumb = null, navOv = null, navScale = 1;
+let scale = 1, ox = 0, oy = 0, dpr = 1, cw = 0, ch = 0, needRender = true;
+let tool = 'draw', size = 3, brush = null, rgba = 0, opacity = 0.55, showOv = true;
+let undoStack = [], redoStack = [];
+let dirty = false, stateDirty = false, saveBusy = null, lastSaved = 0, lastTry = Date.now(), saveError = '';
+let lastActivity = 0, loading = true, annotator = '';
+let stroke = null, pan = null, spaceDown = false, mouse = null, lastEnd = null;
+
+/* ---------- small helpers ---------- */
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.text()).slice(0, 300));
+  return r;
+}
+function busy(text) { const b = $('busy'); b.textContent = text; b.style.display = text ? 'flex' : 'none'; }
+function ask(title, text, okLabel, cancelLabel) {
+  return new Promise(res => {
+    const d = $('dlg-msg');
+    $('msg-title').textContent = title; $('msg-text').textContent = text;
+    $('msg-ok').textContent = okLabel || 'OK';
+    $('msg-cancel').textContent = cancelLabel || 'Cancel';
+    $('msg-cancel').style.display = cancelLabel === null ? 'none' : '';
+    const close = v => { $('msg-ok').onclick = $('msg-cancel').onclick = null; d.oncancel = null; d.close(); res(v); };
+    $('msg-ok').onclick = () => close(true); $('msg-cancel').onclick = () => close(false);
+    d.oncancel = e => { e.preventDefault(); close(false); };
+    d.showModal();
+  });
+}
+function clock(s) {
+  s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0');
+}
+function active() { lastActivity = Date.now(); }
+
+/* ---------- brush ---------- */
+function makeBrush(d) {
+  const dx = [], dy = [], r2 = d * d / 4;
+  if (d % 2) {
+    const r = (d - 1) / 2;
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r2) { dx.push(x); dy.push(y); }
+    brush = { dx, dy, lo: -r, hi: r };
+  } else {
+    const h = d / 2;
+    for (let y = -h; y < h; y++) for (let x = -h; x < h; x++)
+      if ((x + .5) * (x + .5) + (y + .5) * (y + .5) <= r2) { dx.push(x); dy.push(y); }
+    brush = { dx, dy, lo: -h, hi: h - 1 };
+  }
+}
+function setSize(d) {
+  size = Math.max(1, Math.min(25, Math.round(d)));
+  makeBrush(size); $('size').value = size; $('sizeval').textContent = size; needRender = true;
+}
+function anchor(fx, fy) {
+  return size % 2 ? [Math.floor(fx), Math.floor(fy)] : [Math.round(fx), Math.round(fy)];
+}
+function stamp(ax, ay, v, changed) {
+  const dx = brush.dx, dy = brush.dy;
+  for (let k = 0; k < dx.length; k++) {
+    const x = ax + dx[k], y = ay + dy[k];
+    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+    const q = y * W + x;
+    if (mask[q] !== v) { mask[q] = v; changed.push(q); }
+  }
+}
+function lineTo(s, x1, y1) {
+  let x = s.ax, y = s.ay;
+  const x0 = x, y0 = y, dx = Math.abs(x1 - x), dy = -Math.abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1;
+  let err = dx + dy, guard = 0;
+  while (!(x === x1 && y === y1) && guard++ < 40000) {
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x += sx; }
+    if (e2 <= dx) { err += dx; y += sy; }
+    stamp(x, y, s.v, s.changed);
+  }
+  s.ax = x1; s.ay = y1;
+  grow(s, Math.min(x0, x1) + brush.lo, Math.min(y0, y1) + brush.lo, Math.max(x0, x1) + brush.hi, Math.max(y0, y1) + brush.hi);
+}
+function grow(s, x0, y0, x1, y1) {
+  paintOverlay(x0, y0, x1, y1);
+  s.box[0] = Math.min(s.box[0], x0); s.box[1] = Math.min(s.box[1], y0);
+  s.box[2] = Math.max(s.box[2], x1); s.box[3] = Math.max(s.box[3], y1);
+}
+
+/* ---------- overlay (the drawing shown over the photograph) ---------- */
+function setColor(c) {
+  rgba = ((255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+  if (mask) { paintOverlay(0, 0, W - 1, H - 1); refreshNav(); }
+  needRender = true;
+}
+function paintOverlay(x0, y0, x1, y1) {
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W - 1, x1); y1 = Math.min(H - 1, y1);
+  if (x1 < x0 || y1 < y0) return;
+  const w = x1 - x0 + 1, rows = Math.max(1, Math.floor(2000000 / w));
+  for (let ys = y0; ys <= y1; ys += rows) {
+    const h = Math.min(rows, y1 - ys + 1), img = ovCtx.createImageData(w, h), d = new Uint32Array(img.data.buffer);
+    for (let y = 0; y < h; y++) {
+      let q = (ys + y) * W + x0, p = y * w;
+      for (let x = 0; x < w; x++, p++, q++) if (mask[q]) d[p] = rgba;
+    }
+    ovCtx.putImageData(img, x0, ys);
+  }
+  needRender = true;
+}
+function readMask(bmp, m) {
+  const band = 512, c = document.createElement('canvas');
+  c.width = bmp.width; c.height = band;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  let count = 0;
+  for (let y = 0; y < bmp.height; y += band) {
+    const h = Math.min(band, bmp.height - y);
+    g.clearRect(0, 0, c.width, band);
+    g.drawImage(bmp, 0, y, bmp.width, h, 0, 0, bmp.width, h);
+    const d = g.getImageData(0, 0, bmp.width, h).data;
+    for (let p = 0, q = y * bmp.width, n = bmp.width * h; p < n; p++, q++) if (d[p * 4] > 127) { m[q] = 1; count++; }
+  }
+  return count;
+}
+
+/* ---------- opening a picture ---------- */
+async function openItem(i) {
+  if (i < 0 || i >= items.length || i === cur) return;
+  if (cur >= 0) {
+    await saveNow(true);
+    if (dirty) {
+      await ask('Not saved', 'Your last changes could not be saved, so this picture stays open.\n\n' +
+        'Check that the black RootAnnotator window is still open, wait a few seconds and try again.', 'OK', null);
+      return;
+    }
+  }
+  loading = true; busy('Opening picture…');
+  const it = items[i];
+  try {
+    const q = 'name=' + encodeURIComponent(it.name);
+    const bmp = await createImageBitmap(await (await api('/api/image?' + q)).blob());
+    if (bmp.width !== it.width || bmp.height !== it.height)
+      throw new Error(`The picture opened as ${bmp.width} × ${bmp.height} pixels; ${it.width} × ${it.height} were expected.`);
+    const m = new Uint8Array(it.width * it.height);
+    let count = 0;
+    const r = await fetch('/api/maskpng?' + q);
+    if (r.ok) {
+      const mb = await createImageBitmap(await r.blob());
+      if (mb.width !== it.width || mb.height !== it.height)
+        throw new Error(`The saved drawing of ${it.name} has another size than the picture. Tell your supervisor.`);
+      count = readMask(mb, m); mb.close();
+    }
+    if (photo) photo.close();
+    photo = bmp; W = it.width; H = it.height; mask = m; rootCount = count; cur = i;
+    undoStack = []; redoStack = []; dirty = false; stateDirty = false; lastEnd = null; stroke = null;
+    ov = document.createElement('canvas'); ov.width = W; ov.height = H; ovCtx = ov.getContext('2d');
+    paintOverlay(0, 0, W - 1, H - 1);
+    buildNav(); fit(); updateUI(); busy('');
+    lastTry = Date.now(); active();
+  } catch (e) {
+    busy('This picture could not be opened.\n' + e.message + '\n\nCheck that the black RootAnnotator window is still open, then reload this page.');
+  } finally { loading = false; }
+}
+
+/* ---------- saving ---------- */
+function saveNow(force) {
+  if (saveBusy) return saveBusy;
+  lastTry = Date.now();
+  if (cur < 0 || (!dirty && !stateDirty && !force)) return Promise.resolve();
+  const it = items[cur], wasDirty = dirty;
+  saveBusy = (async () => {
+    try {
+      if (wasDirty) {
+        dirty = false;
+        await api('/api/mask?name=' + encodeURIComponent(it.name), { method: 'POST', body: mask });
+        it.has_mask = true;
+      }
+      stateDirty = false;
+      await api('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ annotator, name: it.name, seconds: it.seconds, status: it.status, notes: it.notes }) });
+      lastSaved = Date.now(); saveError = '';
+    } catch (e) {
+      if (wasDirty) dirty = true;
+      stateDirty = true; saveError = e.message || 'no connection';
+    } finally { saveBusy = null; updateStatus(); }
+  })();
+  updateStatus();
+  return saveBusy;
+}
+function updateStatus() {
+  const s = $('save');
+  if (saveBusy) { s.className = 'wait'; s.textContent = 'Saving…'; }
+  else if (saveError) { s.className = 'bad'; s.textContent = 'NOT SAVED. Is the black window still open?'; }
+  else if (dirty) {
+    const n = Math.max(1, Math.ceil((SAVE_EVERY - (Date.now() - lastTry)) / 1000));
+    s.className = 'wait'; s.textContent = `Saving in ${n} s`;
+  } else { s.className = 'ok'; s.textContent = lastSaved ? 'All changes saved' : 'Nothing to save yet'; }
+  if (cur >= 0) {
+    const idle = Date.now() - lastActivity >= IDLE_AFTER || document.visibilityState !== 'visible';
+    $('timer').textContent = 'Time ' + clock(items[cur].seconds) + (idle ? ' (paused)' : '');
+  }
+}
+function tick() {
+  const now = Date.now();
+  if (cur >= 0 && !loading && document.visibilityState === 'visible' && now - lastActivity < IDLE_AFTER) {
+    items[cur].seconds += 1; stateDirty = true;
+  }
+  if (now - lastTry >= (saveError ? 5000 : SAVE_EVERY)) saveNow();
+  updateStatus();
+}
+
+/* ---------- view ---------- */
+function resize() {
+  const r = $('main').getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1; cw = r.width; ch = r.height;
+  view.width = Math.round(cw * dpr); view.height = Math.round(ch * dpr); needRender = true;
+}
+function fit() {
+  scale = Math.min((cw - 40) / W, (ch - 40) / H); ox = (cw - W * scale) / 2; oy = (ch - H * scale) / 2; needRender = true;
+}
+function zoomTo(s, ax, ay) {
+  if (ax === undefined) { ax = cw / 2; ay = ch / 2; }
+  const minS = Math.min(0.05, (cw - 40) / W, (ch - 40) / H);
+  s = Math.max(minS, Math.min(32, s));
+  const fx = (ax - ox) / scale, fy = (ay - oy) / scale;
+  scale = s; ox = ax - fx * s; oy = ay - fy * s; clampView(); needRender = true;
+}
+function clampView() {
+  const m = 80;
+  ox = Math.min(cw - m, Math.max(m - W * scale, ox)); oy = Math.min(ch - m, Math.max(m - H * scale, oy));
+}
+function render() {
+  requestAnimationFrame(render);
+  if (!needRender) return;
+  needRender = false;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#101216'; ctx.fillRect(0, 0, cw, ch);
+  if (!photo) return;
+  const sx0 = Math.max(0, -ox / scale), sy0 = Math.max(0, -oy / scale);
+  const sx1 = Math.min(W, (cw - ox) / scale), sy1 = Math.min(H, (ch - oy) / scale);
+  if (sx1 > sx0 && sy1 > sy0) {
+    const a = [sx0, sy0, sx1 - sx0, sy1 - sy0, ox + sx0 * scale, oy + sy0 * scale, (sx1 - sx0) * scale, (sy1 - sy0) * scale];
+    ctx.imageSmoothingEnabled = scale < 2;
+    ctx.drawImage(photo, ...a);
+    if (showOv) {
+      // zoomed out, a thin line covers only part of a screen pixel: draw it several times so that it stays visible
+      const passes = scale >= 1 ? 1 : scale >= 0.5 ? 2 : 4;
+      ctx.imageSmoothingEnabled = scale < 1; ctx.globalAlpha = passes > 1 ? Math.min(1, opacity * 1.5) : opacity;
+      for (let k = 0; k < passes; k++) ctx.drawImage(ov, ...a);
+      ctx.globalAlpha = 1;
+    }
+  }
+  ctx.strokeStyle = '#ffffff55'; ctx.lineWidth = 1; ctx.strokeRect(ox - .5, oy - .5, W * scale + 1, H * scale + 1);
+  if (mouse && !pan && tool !== 'move' && !spaceDown) {
+    const [ax, ay] = anchor((mouse.x - ox) / scale, (mouse.y - oy) / scale), c = size % 2 ? .5 : 0;
+    const px = ox + (ax + c) * scale, py = oy + (ay + c) * scale, r = size * scale / 2;
+    const erasing = tool === 'erase' || (stroke && stroke.v === 0);
+    for (const [col, lw] of [['#000', 3], ['#fff', 1.2]]) {
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(erasing && lw < 2 ? [4, 3] : []);
+      ctx.beginPath();
+      if (size <= 2) ctx.rect(px - r, py - r, 2 * r, 2 * r); else ctx.arc(px, py, r, 0, 6.2832);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  drawNav();
+  $('zoomval').textContent = Math.round(scale * 100);
+}
+
+/* ---------- small overview in the corner ---------- */
+function buildNav() {
+  navScale = Math.min(200 / W, 150 / H);
+  nav.width = Math.max(1, Math.round(W * navScale)); nav.height = Math.max(1, Math.round(H * navScale));
+  navThumb = document.createElement('canvas'); navThumb.width = nav.width; navThumb.height = nav.height;
+  navThumb.getContext('2d').drawImage(photo, 0, 0, nav.width, nav.height);
+  navOv = document.createElement('canvas'); navOv.width = nav.width; navOv.height = nav.height;
+  refreshNav();
+}
+function refreshNav() {
+  if (!navOv) return;
+  const g = navOv.getContext('2d');
+  g.clearRect(0, 0, navOv.width, navOv.height);
+  for (let k = 0; k < 5; k++) g.drawImage(ov, 0, 0, navOv.width, navOv.height);
+  needRender = true;
+}
+function drawNav() {
+  if (!navThumb) return;
+  const whole = ox >= 0 && oy >= 0 && ox + W * scale <= cw && oy + H * scale <= ch;
+  nav.style.display = whole ? 'none' : 'block';
+  if (whole) return;
+  navCtx.drawImage(navThumb, 0, 0);
+  if (showOv) navCtx.drawImage(navOv, 0, 0);
+  navCtx.strokeStyle = '#fff'; navCtx.lineWidth = 1.5;
+  navCtx.strokeRect(-ox / scale * navScale, -oy / scale * navScale, cw / scale * navScale, ch / scale * navScale);
+}
+function navJump(e) {
+  const r = nav.getBoundingClientRect();
+  const fx = (e.clientX - r.left) / navScale, fy = (e.clientY - r.top) / navScale;
+  ox = cw / 2 - fx * scale; oy = ch / 2 - fy * scale; clampView(); needRender = true;
+}
+nav.addEventListener('pointerdown', e => { nav.setPointerCapture(e.pointerId); navJump(e); active(); });
+nav.addEventListener('pointermove', e => { if (e.buttons) navJump(e); });
+
+/* ---------- drawing with the mouse or pen ---------- */
+function pos(e) { const r = view.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+view.addEventListener('contextmenu', e => e.preventDefault());
+view.addEventListener('pointerdown', e => {
+  if (loading || cur < 0) return;
+  active(); view.setPointerCapture(e.pointerId);
+  const p = pos(e); mouse = p;
+  if (e.button === 1 || (e.button === 0 && (spaceDown || tool === 'move'))) {
+    pan = { x: p.x, y: p.y, ox, oy }; view.style.cursor = 'grabbing'; e.preventDefault(); return;
+  }
+  if (e.button !== 0 && e.button !== 2 && e.button !== 5) return;
+  const v = (e.button === 2 || e.button === 5 || tool === 'erase') ? 0 : 1;
+  const [ax, ay] = anchor((p.x - ox) / scale, (p.y - oy) / scale);
+  stroke = { v, ax, ay, changed: [], box: [1e9, 1e9, -1e9, -1e9] };
+  if (e.shiftKey && lastEnd) { stroke.ax = lastEnd[0]; stroke.ay = lastEnd[1]; lineTo(stroke, ax, ay); }
+  else { stamp(ax, ay, v, stroke.changed); grow(stroke, ax + brush.lo, ay + brush.lo, ax + brush.hi, ay + brush.hi); }
+});
+view.addEventListener('pointermove', e => {
+  active();
+  const p = pos(e); mouse = p; needRender = true;
+  if (pan) { ox = pan.ox + p.x - pan.x; oy = pan.oy + p.y - pan.y; clampView(); return; }
+  if (!stroke) return;
+  const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for (const c of (list.length ? list : [e])) {
+    const q = pos(c), [ax, ay] = anchor((q.x - ox) / scale, (q.y - oy) / scale);
+    if (ax !== stroke.ax || ay !== stroke.ay) lineTo(stroke, ax, ay);
+  }
+});
+function endStroke() {
+  if (pan) { pan = null; view.style.cursor = (spaceDown || tool === 'move') ? 'grab' : 'crosshair'; }
+  if (!stroke) return;
+  const s = stroke; stroke = null; lastEnd = [s.ax, s.ay];
+  if (s.changed.length) {
+    undoStack.push({ idx: Int32Array.from(s.changed), v: s.v, box: s.box });
+    if (undoStack.length > 300) undoStack.shift();
+    redoStack = []; rootCount += s.v ? s.changed.length : -s.changed.length;
+    dirty = true; stateDirty = true;
+    if (items[cur].status === 'new') { items[cur].status = 'started'; updateUI(); }
+    refreshNav(); updateButtons(); updateStatus();
+  }
+  needRender = true;
+}
+view.addEventListener('pointerup', endStroke);
+view.addEventListener('pointercancel', endStroke);
+view.addEventListener('pointerleave', () => { mouse = null; needRender = true; });
+view.addEventListener('wheel', e => {
+  e.preventDefault(); active();
+  const p = pos(e); zoomTo(scale * Math.pow(1.0015, -e.deltaY * (e.deltaMode ? 33 : 1)), p.x, p.y);
+}, { passive: false });
+
+function applyHistory(from, to, undoing) {
+  if (!from.length || stroke || loading) return;
+  const h = from.pop(), v = undoing ? 1 - h.v : h.v, idx = h.idx;
+  for (let k = 0; k < idx.length; k++) mask[idx[k]] = v;
+  rootCount += v ? idx.length : -idx.length;
+  to.push(h); paintOverlay(h.box[0], h.box[1], h.box[2], h.box[3]);
+  dirty = true; stateDirty = true; refreshNav(); updateButtons(); updateStatus();
+}
+
+/* ---------- buttons and keys ---------- */
+function setTool(t) {
+  tool = t;
+  for (const k of ['draw', 'erase', 'move']) $('t-' + k).classList.toggle('on', k === t);
+  view.style.cursor = t === 'move' ? 'grab' : 'crosshair'; needRender = true;
+}
+function toggleOverlay() { showOv = !showOv; $('hide').textContent = showOv ? 'Hide drawing' : 'Show drawing'; $('hide').classList.toggle('on', !showOv); needRender = true; }
+function updateButtons() { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length; }
+function updateUI() {
+  if (cur < 0) return;
+  const it = items[cur], done = items.filter(x => x.status === 'done').length;
+  $('title').textContent = it.name;
+  $('count').textContent = `picture ${cur + 1} of ${items.length} · ${done} finished`;
+  $('notes').value = it.notes || '';
+  $('prev').disabled = cur === 0; $('next').disabled = cur === items.length - 1;
+  $('done').textContent = it.status === 'done' ? 'Finished ✓ (next picture)' : 'Finished ✓ next picture';
+  document.title = it.name + ' · RootAnnotator';
+  updateButtons(); updateStatus();
+}
+$('t-draw').onclick = () => setTool('draw'); $('t-erase').onclick = () => setTool('erase'); $('t-move').onclick = () => setTool('move');
+$('size').oninput = e => setSize(+e.target.value);
+$('opacity').oninput = e => { opacity = e.target.value / 100; needRender = true; };
+$('undo').onclick = () => applyHistory(undoStack, redoStack, true);
+$('redo').onclick = () => applyHistory(redoStack, undoStack, false);
+$('hide').onclick = toggleOverlay;
+$('z-fit').onclick = fit; $('z-100').onclick = () => zoomTo(1); $('z-400').onclick = () => zoomTo(4);
+$('prev').onclick = () => openItem(cur - 1); $('next').onclick = () => openItem(cur + 1);
+$('notes').oninput = e => { if (cur >= 0) { items[cur].notes = e.target.value; stateDirty = true; active(); } };
+$('help').onclick = () => $('dlg-help').showModal(); $('help-close').onclick = () => $('dlg-help').close();
+$('pictures').onclick = () => {
+  const box = $('list'); box.textContent = '';
+  items.forEach((it, i) => {
+    const b = document.createElement('button');
+    if (i === cur) b.className = 'cur';
+    const dot = document.createElement('span'); dot.className = 'dot ' + (it.status === 'new' ? '' : it.status);
+    const small = document.createElement('small');
+    const kind = { whole: 'whole photograph', crop: 'crop' }[it.kind] || `${it.width} × ${it.height}`;
+    small.textContent = kind + (it.seconds ? ' · ' + clock(it.seconds) : '');
+    b.append(dot, it.name, small);
+    b.onclick = () => { $('dlg-list').close(); openItem(i); };
+    box.append(b);
+  });
+  $('dlg-list').showModal();
+};
+$('list-close').onclick = () => $('dlg-list').close();
+$('done').onclick = async () => {
+  if (cur < 0 || loading) return;
+  if (rootCount === 0 && !await ask('Nothing is drawn', 'There is no drawing on this picture. Mark it as finished anyway?', 'Yes, finished', 'Go back')) return;
+  items[cur].status = 'done'; stateDirty = true;
+  if (!items[cur].has_mask) dirty = true;          // every finished picture gets a mask file, also an empty one
+  if (saveBusy) await saveBusy;
+  await saveNow(true);
+  if (dirty || saveError) { updateUI(); return; }
+  let n = -1;
+  for (let k = 1; k <= items.length; k++) { const j = (cur + k) % items.length; if (items[j].status !== 'done') { n = j; break; } }
+  if (n < 0) {
+    updateUI();
+    await ask('All pictures are finished', 'Thank you. Everything is saved.\n\nClose this page and the black RootAnnotator window, ' +
+      'then send the whole folder back to your supervisor.', 'OK', null);
+  } else await openItem(n);
+};
+const swatches = $('swatches');
+COLORS.forEach((c, i) => {
+  const b = document.createElement('button');
+  b.style.background = `rgb(${c})`; b.title = 'Color of your drawing on the screen'; if (!i) b.className = 'on';
+  b.onclick = () => { [...swatches.children].forEach(x => x.classList.remove('on')); b.classList.add('on'); setColor(c); };
+  swatches.append(b);
+});
+
+window.addEventListener('keydown', e => {
+  const t = e.target.tagName;
+  if (t === 'TEXTAREA' || t === 'INPUT' && e.target.type === 'text' || document.querySelector('dialog[open]')) return;
+  active();
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? applyHistory(redoStack, undoStack, false) : applyHistory(undoStack, redoStack, true); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); applyHistory(redoStack, undoStack, false); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Space') { e.preventDefault(); if (!spaceDown) { spaceDown = true; view.style.cursor = 'grab'; needRender = true; } return; }
+  const step = 0.2 * Math.min(cw, ch);
+  if (k === 'd') setTool('draw'); else if (k === 'e') setTool('erase'); else if (k === 'm') setTool('move');
+  else if (k === 'h') toggleOverlay(); else if (k === 'f') fit(); else if (k === '1') zoomTo(1); else if (k === '4') zoomTo(4);
+  else if (k === '[') setSize(size - 1); else if (k === ']') setSize(size + 1);
+  else if (k === '+' || k === '=') zoomTo(scale * 1.25); else if (k === '-') zoomTo(scale / 1.25);
+  else if (k === 'arrowleft') { ox += step; clampView(); needRender = true; } else if (k === 'arrowright') { ox -= step; clampView(); needRender = true; }
+  else if (k === 'arrowup') { oy += step; clampView(); needRender = true; } else if (k === 'arrowdown') { oy -= step; clampView(); needRender = true; }
+  else return;
+  e.preventDefault();
+});
+window.addEventListener('keyup', e => {
+  if (e.code === 'Space' && spaceDown) { spaceDown = false; if (!pan) view.style.cursor = tool === 'move' ? 'grab' : 'crosshair'; needRender = true; }
+});
+window.addEventListener('blur', () => { spaceDown = false; saveNow(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') saveNow(); });
+window.addEventListener('beforeunload', e => { if (dirty) { saveNow(); e.preventDefault(); e.returnValue = ''; } });
+new ResizeObserver(() => { resize(); if (photo) clampView(); }).observe($('main'));
+
+/* ---------- start ---------- */
+function askInitials() {
+  return new Promise(res => {
+    const d = $('dlg-name'), inp = $('initials');
+    const ok = () => { const v = inp.value.trim().toUpperCase(); if (!v) { inp.focus(); return; } d.close(); res(v); };
+    $('name-ok').onclick = ok; inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+    d.oncancel = e => e.preventDefault(); d.showModal(); inp.focus();
+  });
+}
+async function start() {
+  resize(); setSize(3); setColor(COLORS[0]); requestAnimationFrame(render);
+  busy('Starting…');
+  try {
+    const d = await (await api('/api/list')).json();
+    items = d.items; annotator = d.annotator;
+    if (!items.length) { busy('No pictures were found in this folder.'); return; }
+    if (!annotator) {
+      busy('');
+      annotator = await askInitials();
+      await api('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ annotator }) });
+    }
+    let i = items.findIndex(it => it.status !== 'done');
+    await openItem(i < 0 ? 0 : i);
+    setInterval(tick, 1000);
+  } catch (e) {
+    busy('RootAnnotator could not start.\n' + e.message + '\n\nCheck that the black RootAnnotator window is open, then reload this page.');
+  }
+}
+start();
+</script>
+</body>
+</html>
