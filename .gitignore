@@ -1,0 +1,13 @@
+# pictures, masks and logs stay on the annotator's computer
+images/
+crops/
+whole_photographs/
+masks/
+masks_crops/
+masks_whole/
+backups/
+progress.json
+time_log.csv
+order.txt
+__pycache__/
+*.tmp
